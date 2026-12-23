@@ -1,6 +1,7 @@
 #include "test.h"
 
 bool8 ShouldSwitch(void);
+void HandleAction_ActionFinished(void);
 
 /* The opponent has every reason to switch, and one Pokemon to switch to. */
 static void SetUp(void)
@@ -148,7 +149,15 @@ TEST("known bug: thinks Arena Trap also holds Flying types")
     ASSERT_EQ(ShouldSwitch(), FALSE);
 }
 
-TEST("Magnet Pull holds Steel types, no matter who has the ability")
+TEST("known bug: thinks Arena Trap also holds Pokemon with Levitate")
+{
+    SetUp();
+    gBattleMons[OPPONENT].ability = ABILITY_LEVITATE;
+    gBattleMons[PLAYER].ability = ABILITY_ARENA_TRAP;
+    ASSERT_EQ(ShouldSwitch(), FALSE);
+}
+
+TEST("Magnet Pull holds Steel types")
 {
     SetUp();
     gBattleMons[PLAYER].ability = ABILITY_MAGNET_PULL;
@@ -158,9 +167,73 @@ TEST("Magnet Pull holds Steel types, no matter who has the ability")
     gBattleMons[OPPONENT].type1 = TYPE_NORMAL;
     gBattleMons[OPPONENT].type2 = TYPE_STEEL;
     ASSERT_EQ(ShouldSwitch(), FALSE);
-    gBattleMons[PLAYER].ability = ABILITY_NONE;
+}
+
+TEST("Magnet Pull also holds the Steel type partner of the Pokemon that has it")
+{
+    SetUpDoubleBattle();
+    SetOpponentMon(2, SPECIES_PERSIAN, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    gStatuses3[OPPONENT] = STATUS3_PERISH_SONG;
+    gBattleMons[OPPONENT].type1 = TYPE_STEEL;
+    ASSERT_EQ(ShouldSwitch(), TRUE);
+    gBattleMons[OPPONENT_2].ability = ABILITY_MAGNET_PULL;
+    ASSERT_EQ(ShouldSwitch(), FALSE);
+}
+
+/* The battle engine would let it leave, see B_ACTION_SWITCH in battle_main.c. */
+TEST("known bug: thinks a Steel type is held by its own Magnet Pull")
+{
+    SetUp();
+    gBattleMons[OPPONENT].type1 = TYPE_STEEL;
+    ASSERT_EQ(ShouldSwitch(), TRUE);
     gBattleMons[OPPONENT].ability = ABILITY_MAGNET_PULL;
     ASSERT_EQ(ShouldSwitch(), FALSE);
+    ASSERT_EQ(AbilityBattleEffects(ABILITYEFFECT_CHECK_FIELD_EXCEPT_BATTLER, OPPONENT, ABILITY_MAGNET_PULL, 0, 0), 0);
+}
+
+/* Whether it switches for at least one of many random numbers. */
+static bool32 CanSwitch(void)
+{
+    u32 i;
+
+    for (i = 0; i < 100; i++)
+    {
+        gRngValue = i * 7919;
+        if (ShouldSwitch())
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* What the game does after the opponent's move, then back to choosing an action. */
+static void FinishOwnAction(void)
+{
+    gBattlerAttacker = OPPONENT;
+    HandleAction_ActionFinished();
+    gActiveBattler = OPPONENT; /* was changed */
+}
+
+/*
+ * gLastLandedMoves is cleared when a Pokemon's own action ends. So the AI only
+ * reacts to a hit if its Pokemon acted first that turn, and was hit after that.
+ */
+TEST("known bug: forgets the move that hit it once it has acted, so it won't look for a better matchup")
+{
+    SetUpGoodMatchup();
+    ASSERT_EQ(CanSwitch(), TRUE);
+    FinishOwnAction();
+    ASSERT_EQ(CanSwitch(), FALSE);
+}
+
+TEST("known bug: forgets the move that hit it once it has acted, so it won't look for one that absorbs it")
+{
+    SetUpSingleBattle();
+    SetOpponentMon(1, SPECIES_NINETALES, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    gLastLandedMoves[OPPONENT] = MOVE_EMBER;
+    gLastHitBy[OPPONENT] = PLAYER;
+    ASSERT_EQ(CanSwitch(), TRUE);
+    FinishOwnAction();
+    ASSERT_EQ(CanSwitch(), FALSE);
 }
 
 TEST("can't switch without another usable Pokemon")

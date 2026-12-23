@@ -12,6 +12,7 @@ TEST("finds a super effective move in any slot")
         memset(gBattleMons[OPPONENT].moves, 0, sizeof(gBattleMons[OPPONENT].moves));
         ASSERT_EQ(HasSuperEffectiveMoveAgainstOpponents(TRUE), FALSE);
         gBattleMons[OPPONENT].moves[i] = MOVE_BRICK_BREAK;
+        gBattleMons[OPPONENT].pp[i] = 5;
         ASSERT_EQ(HasSuperEffectiveMoveAgainstOpponents(TRUE), TRUE);
     }
     ASSERT_RANDOM_CALLS(0);
@@ -90,5 +91,13 @@ TEST("in doubles, checks every move slot against the right one too, even after a
     SetUpDoubleBattle();
     SetPlayerMon(1, SPECIES_VAPOREON, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
     SetOpponentMon(0, SPECIES_PERSIAN, 50, MOVE_NONE, MOVE_NONE, MOVE_NONE, MOVE_THUNDERBOLT);
+    ASSERT_EQ(HasSuperEffectiveMoveAgainstOpponents(TRUE), TRUE);
+}
+
+TEST("known bug: counts a move that has no PP left, which keeps the Pokemon from switching")
+{
+    SetUpSingleBattle();
+    SetOpponentMon(0, SPECIES_PERSIAN, 50, MOVE_BRICK_BREAK, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    gBattleMons[OPPONENT].pp[0] = 0;
     ASSERT_EQ(HasSuperEffectiveMoveAgainstOpponents(TRUE), TRUE);
 }
