@@ -22,7 +22,7 @@ The runner calls `make` itself. It needs the same setup as building the game
 | --- | --- |
 | `battle_ai_switch_items/` | Functions in `src/battle_ai_switch_items.c` |
 | `battle_ai_script_commands/` | Functions in `src/battle_ai_script_commands.c` |
-| `battle_controller_opponent/` | `OpponentHandleChoosePokemon`, which sends out the Pokemon the AI chose |
+| `battle_controller_opponent/` | `OpponentHandleChooseMove` and `OpponentHandleChoosePokemon`, which turn the choice of a move or Pokemon into an action |
 | `called_functions/` | Functions elsewhere in the game that those two files call |
 | `harness/` | What makes the tests run |
 
