@@ -29,6 +29,94 @@ static bool8 ShouldSwitchIfPerishSong(void)
     }
 }
 
+static s32 FindStrongestMove(u32 attacker, u32 defender, u16 *bestMove)
+{
+    u32 i;
+    s32 bestDmg = 0;
+    u16 move;
+    u32 moveLimitations;
+    u32 moveFlags;
+
+    *bestMove = MOVE_NONE;
+    moveLimitations = CheckMoveLimitations(attacker, 0, MOVE_LIMITATIONS_ALL);
+
+    for (i = 0; i < MAX_MON_MOVES; ++i)
+    {
+        move = gBattleMons[attacker].moves[i];
+        if ((gBitTable[i] & moveLimitations) || gBattleMoves[move].power < 2)
+            continue;
+        gDynamicBasePower = 0;
+        gBattleStruct->dynamicMoveType = 0;
+        gBattleScripting.dmgMultiplier = 1;
+        gMoveResultFlags = 0;
+        gCritMultiplier = 1;
+        gCurrentMove = move;
+        AI_CalcDmg(attacker, defender);
+        moveFlags = TypeCalc(move, attacker, defender);
+
+        if (moveFlags & MOVE_RESULT_NO_EFFECT) {
+            continue;
+        }
+
+        if (bestDmg < gBattleMoveDamage) {
+            bestDmg = gBattleMoveDamage;
+            *bestMove = move;
+        }
+    }
+
+    return bestDmg;
+}
+
+static s32 HitsToKO(s32 dmg, s32 hp)
+{
+    s32 hits;
+
+    if (dmg == 0) {
+        return 255;
+    }
+
+    hits = hp / dmg;
+
+    if (hp % dmg != 0) {
+        hits += 1;
+    }
+
+    return hits;
+}
+
+static bool8 ShouldSwitchIfLosingMatchup(void)
+{
+    u32 playerPokemonNumber;
+    s32 playerBestDmg;
+    s32 enemyBestDmg;
+    u16 playerBestMove;
+    u16 enemyBestMove;
+    s32 playerHitsToKOEnemy;
+    s32 enemyHitsToKOPlayer;
+    bool32 playerMovesFirst;
+    bool32 playerCanHurtEnemy;
+
+    if (gBattleTypeFlags & BATTLE_TYPE_DOUBLE) {
+        return FALSE;
+    }
+
+    playerPokemonNumber = GetBattlerAtPosition(B_POSITION_PLAYER_LEFT);
+    playerBestDmg = FindStrongestMove(playerPokemonNumber, gActiveBattler, &playerBestMove); 
+    enemyBestDmg = FindStrongestMove(gActiveBattler, playerPokemonNumber, &enemyBestMove);
+    playerHitsToKOEnemy = HitsToKO(playerBestDmg, gBattleMons[gActiveBattler].hp);
+    enemyHitsToKOPlayer = HitsToKO(enemyBestDmg, gBattleMons[playerPokemonNumber].hp);
+    playerMovesFirst = GetWhoStrikesFirst(playerPokemonNumber, gActiveBattler, TRUE) == 0;
+    playerCanHurtEnemy = playerBestDmg > 0;
+
+    if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy)) {
+        // check for member of ai team that resists that best move
+        // if they resist, do they also have a damaging move to use?
+        // see how many hits they can take, ie is it worth switching in?
+        // switch or not
+    }
+    return FALSE;
+}
+
 static bool8 ShouldSwitchIfWonderGuard(void)
 {
     u8 opposingBattler;
