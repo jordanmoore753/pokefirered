@@ -84,6 +84,75 @@ static s32 HitsToKO(s32 dmg, s32 hp)
     return hits;
 }
 
+static bool32 HasSuperEffectiveMove(s32 slot, u32 defender)
+{
+    s32 i;
+    u16 move;
+    u32 moveFlags;
+    u32 pp;
+
+    for(i = 0; i < MAX_MON_MOVES; i++) {
+        move = GetMonData(&gEnemyParty[slot], MON_DATA_MOVE1 + i);
+        pp = GetMonData(&gEnemyParty[slot], MON_DATA_PP1 + i);
+
+        if (pp == 0 || gBattleMoves[move].power < 2) {
+            continue;
+        }
+
+        moveFlags = AI_TypeCalc(move, gBattleMons[defender].species, gBattleMons[defender].ability);
+
+        if (moveFlags & MOVE_RESULT_SUPER_EFFECTIVE) {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+static s32 FindTeammateThatResists(u16 move, u32 defender) // defender is Player's active PKMN.
+{
+    s32 i;
+    u16 species;
+    u32 ability;
+    u32 abilityNum;
+    u32 moveFlags;
+    s32 bestScore;
+    s32 bestSlot;
+    
+    bestScore = 0;
+    bestSlot = PARTY_SIZE;
+
+    for (i = 0; i < PARTY_SIZE; i++) {
+        if (GetMonData(&gEnemyParty[i], MON_DATA_HP) == 0
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_NONE
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_EGG
+            || i == gBattlerPartyIndexes[gActiveBattler]
+            || (GetMonData(&gEnemyParty[i], MON_DATA_HP) * 2) < GetMonData(&gEnemyParty[i], MON_DATA_MAX_HP) // HP * 2 < MHP is a way to check if HP is less than half.
+            || !HasSuperEffectiveMove(i, defender)) {
+                continue;
+            }
+
+        species = GetMonData(&gEnemyParty[i], MON_DATA_SPECIES);
+        abilityNum = GetMonData(&gEnemyParty[i], MON_DATA_ABILITY_NUM);
+        ability = gSpeciesInfo[species].abilities[abilityNum];
+        moveFlags = AI_TypeCalc(move, species, ability);
+
+        if (moveFlags & MOVE_RESULT_NO_EFFECT) {
+            bestSlot = i;
+            bestScore = 3;
+        } else if (moveFlags & MOVE_RESULT_NOT_VERY_EFFECTIVE) {
+            if (bestScore < 2) {
+                bestSlot = i;
+                bestScore = 2;
+            }
+        } else {
+            continue;
+        }
+    }
+
+    return bestSlot;
+}
+
 static bool8 ShouldSwitchIfLosingMatchup(void)
 {
     u32 playerPokemonNumber;
@@ -95,6 +164,8 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
     s32 enemyHitsToKOPlayer;
     bool32 playerMovesFirst;
     bool32 playerCanHurtEnemy;
+    s32 teammateSlot;
+    bool32 enemyPokemonResistsPlayerBestMove;
 
     if (gBattleTypeFlags & BATTLE_TYPE_DOUBLE) {
         return FALSE;
@@ -107,12 +178,22 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
     enemyHitsToKOPlayer = HitsToKO(enemyBestDmg, gBattleMons[playerPokemonNumber].hp);
     playerMovesFirst = GetWhoStrikesFirst(playerPokemonNumber, gActiveBattler, TRUE) == 0;
     playerCanHurtEnemy = playerBestDmg > 0;
+    enemyPokemonResistsPlayerBestMove = AI_TypeCalc(playerBestMove, gBattleMons[gActiveBattler].species, gBattleMons[gActiveBattler].ability) & MOVE_RESULT_NOT_VERY_EFFECTIVE;
+
+    if (enemyPokemonResistsPlayerBestMove && HasSuperEffectiveMove(gBattlerPartyIndexes[gActiveBattler], playerPokemonNumber)) {
+        return FALSE;
+    }
 
     if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy)) {
-        // check for member of ai team that resists that best move
-        // if they resist, do they also have a damaging move to use?
-        // see how many hits they can take, ie is it worth switching in?
-        // switch or not
+        teammateSlot = FindTeammateThatResists(playerBestMove, playerPokemonNumber);
+
+        if (teammateSlot == PARTY_SIZE || Random() % 100 < 15) { // 85% odds to switch.
+            return FALSE;
+        } else {
+            *(gBattleStruct->AI_monToSwitchIntoId + (GetBattlerPosition(gActiveBattler) >> 1)) = teammateSlot;
+            BtlController_EmitTwoReturnValues(1, B_ACTION_SWITCH, 0);
+            return TRUE;
+        }
     }
     return FALSE;
 }
@@ -432,7 +513,8 @@ static bool8 ShouldSwitch(void)
     if (ShouldSwitchIfPerishSong()
      || ShouldSwitchIfWonderGuard()
      || FindMonThatAbsorbsOpponentsMove()
-     || ShouldSwitchIfNaturalCure())
+     || ShouldSwitchIfNaturalCure()
+     || ShouldSwitchIfLosingMatchup())
         return TRUE;
     if (HasSuperEffectiveMoveAgainstOpponents(FALSE)
      || AreStatsRaised())
