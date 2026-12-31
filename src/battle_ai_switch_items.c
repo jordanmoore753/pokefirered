@@ -109,6 +109,95 @@ static bool32 HasSuperEffectiveMove(s32 slot, u32 defender)
     return FALSE;
 }
 
+static bool32 HasNeutralOrBetterMove(s32 slot, u32 defender)
+{
+    s32 i;
+    u16 move;
+    u32 moveFlags;
+    u32 pp;
+
+    for(i = 0; i < MAX_MON_MOVES; i++) {
+        move = GetMonData(&gEnemyParty[slot], MON_DATA_MOVE1 + i);
+        pp = GetMonData(&gEnemyParty[slot], MON_DATA_PP1 + i);
+
+        if (pp == 0) {
+            continue;
+        }
+
+        moveFlags = AI_TypeCalc(move, gBattleMons[defender].species, gBattleMons[defender].ability);
+
+        if (gBattleMoves[move].power >= 2 && !(moveFlags & MOVE_RESULT_NO_EFFECT || moveFlags & MOVE_RESULT_NOT_VERY_EFFECTIVE)) {
+            return TRUE;
+        }
+    }
+
+    return FALSE; 
+}
+
+static s32 CalcDamageToTeammate(s32 slot, u32 attacker, u16 move)
+{
+    s32 i;
+    u32 abilityIndex;
+    u32 moveFlags;
+
+    struct BattlePokemon mon;
+    mon.species = GetMonData(&gEnemyParty[slot], MON_DATA_SPECIES);
+    mon.defense = GetMonData(&gEnemyParty[slot], MON_DATA_DEF);
+    mon.spDefense = GetMonData(&gEnemyParty[slot], MON_DATA_SPDEF);
+    mon.item = GetMonData(&gEnemyParty[slot], MON_DATA_HELD_ITEM);
+    mon.status1 = GetMonData(&gEnemyParty[slot], MON_DATA_STATUS);
+
+    abilityIndex = GetMonData(&gEnemyParty[slot], MON_DATA_ABILITY_NUM);
+    mon.ability = gSpeciesInfo[mon.species].abilities[abilityIndex];
+
+    for (i = 0; i < NUM_BATTLE_STATS; i++) {
+        mon.statStages[i] = DEFAULT_STAT_STAGE;
+    }
+
+    gCritMultiplier = 1;
+    gCurrentMove = move;
+    gBattleMoveDamage = CalculateBaseDamage(&gBattleMons[attacker], &mon, move, gSideStatuses[B_SIDE_OPPONENT], 0, 0, attacker, gActiveBattler);
+
+    if (IS_BATTLER_OF_TYPE(attacker, gBattleMoves[move].type)) {
+        gBattleMoveDamage = gBattleMoveDamage * 15 / 10;
+    }
+
+    moveFlags = AI_TypeCalc(move, mon.species, mon.ability);
+
+    if (moveFlags & MOVE_RESULT_NO_EFFECT) {
+        return 0;
+    }
+
+    return gBattleMoveDamage;
+}
+
+static s32 HitsTeammateSurvives(s32 slot, u32 attacker)
+{
+    s32 i;
+    u16 move;
+    u32 moveLimitations;
+    s32 dmg;
+    s32 worstDmg;
+
+    worstDmg = 0;
+    
+    moveLimitations = CheckMoveLimitations(attacker, 0, MOVE_LIMITATIONS_ALL);
+
+    for (i = 0; i < MAX_MON_MOVES; ++i)
+    {
+        move = gBattleMons[attacker].moves[i];
+        if ((gBitTable[i] & moveLimitations) || gBattleMoves[move].power < 2)
+            continue;
+        dmg = CalcDamageToTeammate(slot, attacker, move);
+        
+        if (dmg > worstDmg) {
+            worstDmg = dmg;
+        }
+    }
+
+    return HitsToKO(worstDmg, GetMonData(&gEnemyParty[slot], MON_DATA_HP));
+}
+
 static s32 FindTeammateThatResists(u16 move, u32 defender) // defender is Player's active PKMN.
 {
     s32 i;
@@ -153,6 +242,40 @@ static s32 FindTeammateThatResists(u16 move, u32 defender) // defender is Player
     return bestSlot;
 }
 
+static s32 FindTankyTeammate(u32 attacker, s32 activeHits)
+{
+    s32 i;
+    s32 hits;
+    s32 highestHits;
+    s32 bestSlot;
+
+    highestHits = 0;
+    bestSlot = PARTY_SIZE;
+
+    for (i = 0; i < PARTY_SIZE; i++) {
+        if (GetMonData(&gEnemyParty[i], MON_DATA_HP) == 0
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_NONE
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_EGG
+            || i == gBattlerPartyIndexes[gActiveBattler]
+            || !HasNeutralOrBetterMove(i, attacker)) {
+                continue;
+            }
+
+        hits = HitsTeammateSurvives(i, attacker);
+
+        if (hits < 3 || hits < activeHits + 2) {
+            continue;
+        }
+
+        if (hits > highestHits) {
+            highestHits = hits;
+            bestSlot = i;
+        }
+    }
+
+    return bestSlot;
+}
+
 static bool8 ShouldSwitchIfLosingMatchup(void)
 {
     u32 playerPokemonNumber;
@@ -187,6 +310,10 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
     if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy)) {
         teammateSlot = FindTeammateThatResists(playerBestMove, playerPokemonNumber);
 
+        if (teammateSlot == PARTY_SIZE) {
+            teammateSlot = FindTankyTeammate(playerPokemonNumber, playerHitsToKOEnemy);
+        }
+            
         if (teammateSlot == PARTY_SIZE || Random() % 100 < 15) { // 85% odds to switch.
             return FALSE;
         } else {
