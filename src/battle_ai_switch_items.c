@@ -198,7 +198,7 @@ static s32 HitsTeammateSurvives(s32 slot, u32 attacker)
     return HitsToKO(worstDmg, GetMonData(&gEnemyParty[slot], MON_DATA_HP));
 }
 
-static s32 FindTeammateThatResists(u16 move, u32 defender) // defender is Player's active PKMN.
+static s32 FindTeammateThatResists(u16 move, u32 defender, s32 activeHits) // defender is Player's active PKMN.
 {
     s32 i;
     u16 species;
@@ -217,7 +217,8 @@ static s32 FindTeammateThatResists(u16 move, u32 defender) // defender is Player
             || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_EGG
             || i == gBattlerPartyIndexes[gActiveBattler]
             || (GetMonData(&gEnemyParty[i], MON_DATA_HP) * 2) < GetMonData(&gEnemyParty[i], MON_DATA_MAX_HP) // HP * 2 < MHP is a way to check if HP is less than half.
-            || !HasSuperEffectiveMove(i, defender)) {
+            || !HasSuperEffectiveMove(i, defender)
+            || HitsTeammateSurvives(i, defender) <= activeHits) {
                 continue;
             }
 
@@ -308,7 +309,7 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
     }
 
     if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy)) {
-        teammateSlot = FindTeammateThatResists(playerBestMove, playerPokemonNumber);
+        teammateSlot = FindTeammateThatResists(playerBestMove, playerPokemonNumber, playerHitsToKOEnemy);
 
         if (teammateSlot == PARTY_SIZE) {
             teammateSlot = FindTankyTeammate(playerPokemonNumber, playerHitsToKOEnemy);
@@ -323,6 +324,11 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
         }
     }
     return FALSE;
+}
+
+static bool8 ShouldSwitchIfCanIntimidatePhysicalAttacker(void)
+{
+
 }
 
 static bool8 ShouldSwitchIfWonderGuard(void)
