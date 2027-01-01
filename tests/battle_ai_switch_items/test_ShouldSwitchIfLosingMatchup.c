@@ -129,11 +129,11 @@ TEST("stays in without a teammate that resists, and doesn't roll")
     ASSERT_RANDOM_CALLS(0);
 }
 
-TEST("a teammate needs a super effective move")
+TEST("a teammate does not need a super effective move")
 {
     SetUpLosingMatchup();
     SetOpponentMon(2, SPECIES_VENUSAUR, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
-    ASSERT_STAYS_IN();
+    ASSERT_LEAVES_FOR(2);
 }
 
 TEST("a teammate's super effective move can be in any slot")
