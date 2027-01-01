@@ -1,4 +1,4 @@
-name: AI tests
+name: Battle Test Suite
 
 on:
   pull_request:
