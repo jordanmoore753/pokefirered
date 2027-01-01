@@ -284,3 +284,133 @@ TEST("in singles, isn't confused by leftover data from a double battle")
     gBattleStruct->monToSwitchIntoId[PLAYER_2] = 1;
     ASSERT_EQ(ShouldSwitch(), TRUE);
 }
+
+/* ---------- a teammate that resists, then Intimidate, then a tank ---------- */
+
+bool8 ShouldSwitchIfLosingMatchup(void);
+bool8 ShouldSwitchToIntimidate(void);
+bool8 ShouldSwitchToTank(void);
+s32 CalcDamageToTeammate(s32 slot, u32 attacker, u16 move);
+s32 FindStrongestMove(u32 attacker, u32 defender, u16 *bestMove);
+void CopyPlayerPartyMonToBattleData(u8 battlerId, u8 partyIndex);
+
+TEST("prefers a teammate that resists, then one with Intimidate, then a tank")
+{
+    SetUpSingleBattle();
+    SetPlayerMon(0, SPECIES_RATICATE, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(0, SPECIES_PERSIAN, 50, MOVE_GROWL, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(1, SPECIES_SNORLAX, 100, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(2, SPECIES_ARCANINE, 50, MOVE_FLAMETHROWER, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(3, SPECIES_GOLEM, 50, MOVE_BRICK_BREAK, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    gBattleMons[OPPONENT].hp = 1;
+    CASE("all three");
+    SeedRandom1(100, 15);
+    ASSERT_EQ(ShouldSwitch(), TRUE);
+    ASSERT_SWITCHES_TO(3);
+    CASE("nobody resists");
+    SetPartyHp(&gEnemyParty[3], 0);
+    SeedRandom1(100, 15);
+    ASSERT_EQ(ShouldSwitch(), TRUE);
+    ASSERT_SWITCHES_TO(2);
+    CASE("only the tank");
+    SetPartyHp(&gEnemyParty[2], 0);
+    SeedRandom1(100, 15);
+    ASSERT_EQ(ShouldSwitch(), TRUE);
+    ASSERT_SWITCHES_TO(1);
+}
+
+/* ---------- not switching back and forth ---------- */
+
+/*
+ * Plays out turns in which all three conditions always pass their roll, Intimidate
+ * works, and the player uses its strongest move against the Pokemon it sees.
+ * Returns the most turns in a row that the AI switched before a Pokemon fainted.
+ * Switching again later on is fine: it saves a Pokemon that has been worn down.
+ */
+static u32 LongestSwitchStreak(u32 maxTurns)
+{
+    u32 turn, streak = 0, longest = 0;
+    bool32 leaves;
+    u16 move;
+    s32 dmg, hp;
+    u8 slot;
+
+    for (turn = 0; turn < maxTurns; turn++)
+    {
+        FindStrongestMove(PLAYER, OPPONENT, &move);
+        SeedRandom1(100, 15);
+        leaves = ShouldSwitchIfLosingMatchup();
+        if (!leaves)
+        {
+            SeedRandom1(100, 15);
+            leaves = ShouldSwitchToIntimidate();
+        }
+        if (!leaves)
+        {
+            SeedRandom1(100, 15);
+            leaves = ShouldSwitchToTank();
+        }
+        if (leaves)
+        {
+            if (++streak > longest)
+                longest = streak;
+            slot = AI_SWITCH_TARGET;
+            gBattlerPartyIndexes[OPPONENT] = slot;
+            gPlayerParty[5] = gEnemyParty[slot];
+            CopyPlayerPartyMonToBattleData(OPPONENT, 5);
+            if (gBattleMons[OPPONENT].ability == ABILITY_INTIMIDATE)
+                gBattleMons[PLAYER].statStages[STAT_ATK]--;
+        }
+        else
+        {
+            streak = 0;
+        }
+        slot = gBattlerPartyIndexes[OPPONENT];
+        dmg = CalcDamageToTeammate(slot, PLAYER, move);
+        hp = GetMonData(&gEnemyParty[slot], MON_DATA_HP);
+        if (dmg >= hp)
+            break;
+        gBattleMons[OPPONENT].hp = hp - dmg;
+        SetPartyHp(&gEnemyParty[slot], hp - dmg);
+    }
+    return longest;
+}
+
+TEST("doesn't keep swapping two teammates with Intimidate")
+{
+    SetUpSingleBattle();
+    SetPlayerMon(0, SPECIES_RATICATE, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(0, SPECIES_ARCANINE, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(2, SPECIES_ARCANINE, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    ASSERT_EQ(LongestSwitchStreak(50), 1);
+}
+
+TEST("doesn't swap out a teammate that resists for one with Intimidate")
+{
+    SetUpSingleBattle();
+    SetPlayerMon(0, SPECIES_RATICATE, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(0, SPECIES_PERSIAN, 50, MOVE_GROWL, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(1, SPECIES_ARCANINE, 50, MOVE_FLAMETHROWER, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(2, SPECIES_GOLEM, 50, MOVE_BRICK_BREAK, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    ASSERT_EQ(LongestSwitchStreak(50), 1);
+    ASSERT_EQ(gBattlerPartyIndexes[OPPONENT], 2);
+}
+
+TEST("doesn't keep swapping two tanks")
+{
+    SetUpSingleBattle();
+    SetPlayerMon(0, SPECIES_RATICATE, 70, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(0, SPECIES_SNORLAX, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(2, SPECIES_SNORLAX, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    ASSERT(LongestSwitchStreak(50) <= 1);
+}
+
+TEST("doesn't keep swapping a tank and a teammate that is immune")
+{
+    SetUpSingleBattle();
+    /* Gengar is immune to what hurts Snorlax, and Snorlax withstands what hurts Gengar. */
+    SetPlayerMon(0, SPECIES_HYPNO, 50, MOVE_BRICK_BREAK, MOVE_PSYCHIC, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(0, SPECIES_GENGAR, 50, MOVE_SHADOW_BALL, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    SetOpponentMon(2, SPECIES_SNORLAX, 50, MOVE_TACKLE, MOVE_NONE, MOVE_NONE, MOVE_NONE);
+    ASSERT_EQ(LongestSwitchStreak(50), 1);
+}
