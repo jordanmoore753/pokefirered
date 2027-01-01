@@ -311,9 +311,50 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
     if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy)) {
         teammateSlot = FindTeammateThatResists(playerBestMove, playerPokemonNumber, playerHitsToKOEnemy);
 
-        if (teammateSlot == PARTY_SIZE) {
-            teammateSlot = FindTankyTeammate(playerPokemonNumber, playerHitsToKOEnemy);
+        if (teammateSlot == PARTY_SIZE || Random() % 100 < 15) { // 85% odds to switch.
+            return FALSE;
+        } else {
+            *(gBattleStruct->AI_monToSwitchIntoId + (GetBattlerPosition(gActiveBattler) >> 1)) = teammateSlot;
+            BtlController_EmitTwoReturnValues(1, B_ACTION_SWITCH, 0);
+            return TRUE;
         }
+    }
+    return FALSE;
+}
+
+static bool8 ShouldSwitchToTank(void)
+{
+    u32 playerPokemonNumber;
+    s32 playerBestDmg;
+    s32 enemyBestDmg;
+    u16 playerBestMove;
+    u16 enemyBestMove;
+    s32 playerHitsToKOEnemy;
+    s32 enemyHitsToKOPlayer;
+    bool32 playerMovesFirst;
+    bool32 playerCanHurtEnemy;
+    s32 teammateSlot;
+    bool32 enemyPokemonResistsPlayerBestMove;
+
+    if (gBattleTypeFlags & BATTLE_TYPE_DOUBLE) {
+        return FALSE;
+    }
+
+    playerPokemonNumber = GetBattlerAtPosition(B_POSITION_PLAYER_LEFT);
+    playerBestDmg = FindStrongestMove(playerPokemonNumber, gActiveBattler, &playerBestMove); 
+    enemyBestDmg = FindStrongestMove(gActiveBattler, playerPokemonNumber, &enemyBestMove);
+    playerHitsToKOEnemy = HitsToKO(playerBestDmg, gBattleMons[gActiveBattler].hp);
+    enemyHitsToKOPlayer = HitsToKO(enemyBestDmg, gBattleMons[playerPokemonNumber].hp);
+    playerMovesFirst = GetWhoStrikesFirst(playerPokemonNumber, gActiveBattler, TRUE) == 0;
+    playerCanHurtEnemy = playerBestDmg > 0;
+    enemyPokemonResistsPlayerBestMove = AI_TypeCalc(playerBestMove, gBattleMons[gActiveBattler].species, gBattleMons[gActiveBattler].ability) & MOVE_RESULT_NOT_VERY_EFFECTIVE;
+
+    if (enemyPokemonResistsPlayerBestMove && HasSuperEffectiveMove(gBattlerPartyIndexes[gActiveBattler], playerPokemonNumber)) {
+        return FALSE;
+    }
+
+    if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy)) {
+        teammateSlot = FindTankyTeammate(playerPokemonNumber, playerHitsToKOEnemy);
             
         if (teammateSlot == PARTY_SIZE || Random() % 100 < 15) { // 85% odds to switch.
             return FALSE;
@@ -326,8 +367,112 @@ static bool8 ShouldSwitchIfLosingMatchup(void)
     return FALSE;
 }
 
-static bool8 ShouldSwitchIfCanIntimidatePhysicalAttacker(void)
+static s32 FindIntimidateTeammate(u32 attacker, s32 activeHits)
 {
+    s32 i;
+    s32 hits;
+    s32 highestHits;
+    s32 bestSlot;
+    u32 species;
+    u32 abilityNum;
+    u32 ability;
+
+    highestHits = 0;
+    bestSlot = PARTY_SIZE;
+
+    for (i = 0; i < PARTY_SIZE; i++) {
+        if (GetMonData(&gEnemyParty[i], MON_DATA_HP) == 0
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_NONE
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_EGG
+            || i == gBattlerPartyIndexes[gActiveBattler]
+            || !HasNeutralOrBetterMove(i, attacker)) {
+                continue;
+            }
+
+        species = GetMonData(&gEnemyParty[i], MON_DATA_SPECIES);
+        abilityNum = GetMonData(&gEnemyParty[i], MON_DATA_ABILITY_NUM);
+
+        if (gSpeciesInfo[species].abilities[abilityNum] != ABILITY_INTIMIDATE) {
+            continue;
+        }
+
+        hits = HitsTeammateSurvives(i, attacker);
+
+        if (hits < 3 || hits < activeHits) {
+            continue;
+        }
+
+        if (hits > highestHits) {
+            highestHits = hits;
+            bestSlot = i;
+        }
+    }
+
+    return bestSlot;
+}
+
+static bool32 IsGoodIntimidateTarget(u32 attacker, u16 bestMove)
+{
+    if (bestMove == MOVE_NONE 
+        || !IS_TYPE_PHYSICAL(gBattleMoves[bestMove].type)
+        || gBattleMons[attacker].attack <= gBattleMons[attacker].spAttack
+        || gBattleMons[attacker].statStages[STAT_ATK] < DEFAULT_STAT_STAGE
+        || gBattleMons[attacker].status2 & STATUS2_SUBSTITUTE
+        || gBattleMons[attacker].ability == ABILITY_CLEAR_BODY || gBattleMons[attacker].ability == ABILITY_HYPER_CUTTER || gBattleMons[attacker].ability == ABILITY_WHITE_SMOKE) {
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+static bool8 ShouldSwitchToIntimidate(void)
+{
+    u32 playerPokemonNumber;
+    s32 playerBestDmg;
+    s32 enemyBestDmg;
+    u16 playerBestMove;
+    u16 enemyBestMove;
+    s32 playerHitsToKOEnemy;
+    s32 enemyHitsToKOPlayer;
+    bool32 playerMovesFirst;
+    bool32 playerCanHurtEnemy;
+    s32 teammateSlot;
+    bool32 enemyPokemonResistsPlayerBestMove;
+
+    if (gBattleTypeFlags & BATTLE_TYPE_DOUBLE) {
+        return FALSE;
+    }
+
+    playerPokemonNumber = GetBattlerAtPosition(B_POSITION_PLAYER_LEFT);
+    playerBestDmg = FindStrongestMove(playerPokemonNumber, gActiveBattler, &playerBestMove); 
+    enemyBestDmg = FindStrongestMove(gActiveBattler, playerPokemonNumber, &enemyBestMove);
+
+    if (!IsGoodIntimidateTarget(playerPokemonNumber, playerBestMove)) {
+        return FALSE;
+    }
+
+    playerHitsToKOEnemy = HitsToKO(playerBestDmg, gBattleMons[gActiveBattler].hp);
+    enemyHitsToKOPlayer = HitsToKO(enemyBestDmg, gBattleMons[playerPokemonNumber].hp);
+    playerMovesFirst = GetWhoStrikesFirst(playerPokemonNumber, gActiveBattler, TRUE) == 0;
+    playerCanHurtEnemy = playerBestDmg > 0;
+    enemyPokemonResistsPlayerBestMove = AI_TypeCalc(playerBestMove, gBattleMons[gActiveBattler].species, gBattleMons[gActiveBattler].ability) & MOVE_RESULT_NOT_VERY_EFFECTIVE;
+
+    if (enemyPokemonResistsPlayerBestMove && HasSuperEffectiveMove(gBattlerPartyIndexes[gActiveBattler], playerPokemonNumber)) {
+        return FALSE;
+    }
+
+    if (playerHitsToKOEnemy < enemyHitsToKOPlayer || (playerHitsToKOEnemy == enemyHitsToKOPlayer && playerMovesFirst && playerCanHurtEnemy) || enemyHitsToKOPlayer >= 3) {
+        teammateSlot = FindIntimidateTeammate(playerPokemonNumber, playerHitsToKOEnemy);
+
+        if (teammateSlot == PARTY_SIZE || Random() % 100 < 15) { // 85% odds to switch.
+            return FALSE;
+        } else {
+            *(gBattleStruct->AI_monToSwitchIntoId + (GetBattlerPosition(gActiveBattler) >> 1)) = teammateSlot;
+            BtlController_EmitTwoReturnValues(1, B_ACTION_SWITCH, 0);
+            return TRUE;
+        }
+    }
+    return FALSE;
 
 }
 
@@ -647,7 +792,9 @@ static bool8 ShouldSwitch(void)
      || ShouldSwitchIfWonderGuard()
      || FindMonThatAbsorbsOpponentsMove()
      || ShouldSwitchIfNaturalCure()
-     || ShouldSwitchIfLosingMatchup())
+     || ShouldSwitchIfLosingMatchup()
+     || ShouldSwitchToIntimidate()
+     || ShouldSwitchToTank())
         return TRUE;
     if (HasSuperEffectiveMoveAgainstOpponents(FALSE)
      || AreStatsRaised())
