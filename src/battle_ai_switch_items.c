@@ -611,6 +611,32 @@ static s32 ChooseBestLead(void)
     return bestSlot;
 }
 
+void SendBestLeadFirst(void)
+{
+    s32 bestLeadSlot;
+    struct Pokemon temp;
+
+    if (!(gBattleTypeFlags & BATTLE_TYPE_TRAINER)) {
+        return;
+    }
+
+    if (gBattleTypeFlags & (BATTLE_TYPE_DOUBLE | BATTLE_TYPE_LINK | BATTLE_TYPE_BATTLE_TOWER | BATTLE_TYPE_EREADER_TRAINER | BATTLE_TYPE_TRAINER_TOWER)) {
+        return;
+    }
+
+    bestLeadSlot = ChooseBestLead();
+
+    if (bestLeadSlot == 0) {
+        return;
+    }
+
+    temp = gEnemyParty[0];
+    gEnemyParty[0] = gEnemyParty[bestLeadSlot];
+    gEnemyParty[bestLeadSlot] = temp;
+
+    return;
+}
+
 static bool8 ShouldSwitchIfWonderGuard(void)
 {
     u8 opposingBattler;
