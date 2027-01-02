@@ -476,6 +476,141 @@ static bool8 ShouldSwitchToIntimidate(void)
 
 }
 
+static s32 FindPlayerLead(void)
+{
+    s32 i;
+
+    for (i = 0; i < PARTY_SIZE; i++) {
+        if (GetMonData(&gPlayerParty[i], MON_DATA_HP) == 0
+            || GetMonData(&gPlayerParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_NONE
+            || GetMonData(&gPlayerParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_EGG) {
+                continue;
+            }
+            
+        return i;
+    }
+
+    return PARTY_SIZE;
+}
+
+static s32 ScoreBestMove(s32 slot, u16 playerSpecies, u32 playerAbility)
+{
+    s32 bestScore;
+    s32 i;
+    u16 move;
+    u32 moveFlags; 
+
+    bestScore = -1;
+
+    for (i = 0; i < MAX_MON_MOVES; i++) {
+        move = GetMonData(&gEnemyParty[slot], MON_DATA_MOVE1 + i);
+
+        if (gBattleMoves[move].power < 2) {
+            continue;
+        }
+
+        moveFlags = AI_TypeCalc(move, playerSpecies, playerAbility);
+
+        if (moveFlags & MOVE_RESULT_SUPER_EFFECTIVE) {
+            return 3; // Best case scenario, can return early.
+        }
+
+        if (!(moveFlags & MOVE_RESULT_NO_EFFECT || moveFlags & MOVE_RESULT_NOT_VERY_EFFECTIVE)) {
+            bestScore = 0;
+        }
+    }
+
+    return bestScore;
+}
+
+static s32 ScoreDefense(s32 slot, s32 playerSlot)
+{
+    s32 i;
+    s32 score;
+    u16 move;
+    s32 pp;
+    u32 moveFlags;
+    u32 abilityNum;
+    u32 species;
+
+    score = 2;
+    abilityNum = GetMonData(&gEnemyParty[slot], MON_DATA_ABILITY_NUM);
+    species = GetMonData(&gEnemyParty[slot], MON_DATA_SPECIES);
+
+    for (i = 0; i < MAX_MON_MOVES; i++) {
+        move = GetMonData(&gPlayerParty[playerSlot], MON_DATA_MOVE1 + i);
+        pp = GetMonData(&gPlayerParty[playerSlot], MON_DATA_PP1 + i);
+
+        if (pp == 0 || gBattleMoves[move].power < 2) {
+            continue;
+        }
+
+        moveFlags = AI_TypeCalc(move, species, gSpeciesInfo[species].abilities[abilityNum]);
+
+        if (moveFlags & MOVE_RESULT_SUPER_EFFECTIVE) {
+            return -2; // Worst case scenario, can return early.
+        }
+
+        if (!(moveFlags & MOVE_RESULT_NO_EFFECT || moveFlags & MOVE_RESULT_NOT_VERY_EFFECTIVE)) {
+            score = 0;
+        }
+    }
+
+    return score;
+}
+
+static s32 ChooseBestLead(void)
+{
+    s32 i;
+    u32 species;
+    u32 abilityNum;
+    u32 ability;
+    s32 bestSlot;
+    s32 bestScore;
+    s32 total;
+    u32 playerLead;
+
+    playerLead = FindPlayerLead();
+
+    if (playerLead == PARTY_SIZE) {
+        return 0;
+    }
+
+    bestScore = -100;
+    bestSlot = 0;
+    total = 0;
+    species = GetMonData(&gPlayerParty[playerLead], MON_DATA_SPECIES);
+    abilityNum = GetMonData(&gPlayerParty[playerLead], MON_DATA_ABILITY_NUM);
+    ability = gSpeciesInfo[species].abilities[abilityNum];
+
+    for (i = 0; i < PARTY_SIZE; i++) {
+        if (GetMonData(&gEnemyParty[i], MON_DATA_HP) == 0
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_NONE
+            || GetMonData(&gEnemyParty[i], MON_DATA_SPECIES_OR_EGG) == SPECIES_EGG) {
+                continue;
+            }
+        
+        total = ScoreBestMove(i, species, ability);
+
+        if (total == -1) {
+            continue;
+        }
+
+        total += ScoreDefense(i, playerLead);
+
+        if (i == 0 && total >= 3) {
+            return 0;
+        }
+
+        if (total > bestScore) {
+            bestSlot = i;
+            bestScore = total;
+        }
+    }
+
+    return bestSlot;
+}
+
 static bool8 ShouldSwitchIfWonderGuard(void)
 {
     u8 opposingBattler;
